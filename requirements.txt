@@ -1,0 +1,14 @@
+# File: requirements.txt
+
+# Core framework
+fastapi
+uvicorn[standard]
+
+# Database
+sqlalchemy
+python-dotenv
+pyodbc  # <-- Driver สำหรับ SQL Server (ถ้าใช้ DB อื่น ให้เปลี่ยน เช่น psycopg2-binary สำหรับ PostgreSQL)
+
+# Security
+python-jose[cryptography]
+passlib[bcrypt]

@@ -1,0 +1,56 @@
+# File: crud.py (ฉบับปรับปรุง)
+
+from sqlalchemy.orm import Session
+from sqlalchemy import text
+import schemas
+
+def get_user(db: Session, username: str):
+    """
+    Query เพื่อดึงข้อมูล user จาก tblUser
+    **สำคัญ**: ตรวจสอบชื่อตารางและคอลัมน์ `UserID`, `Password` ว่าถูกต้อง
+    """
+    query = text("SELECT UserID, Password FROM tblUser WHERE UserID = :username")
+    result = db.execute(query, {"username": username}).first()
+    if result:
+        # result.items() จะแปลง row เป็น [('UserID', 'value'), ('Password', 'value')]
+        user_data = dict(result.items())
+        return {"username": user_data['UserID'], "password": user_data['Password']}
+    return None
+
+def execute_iscan_procedure(db: Session, scan_data: schemas.ScanData, username: str):
+    """
+    เรียก Stored Procedure เพื่อบันทึกข้อมูลการสแกน
+    **สำคัญ**: เปลี่ยน 'UpdateScanBOM' เป็นชื่อ Stored Procedure ของคุณจริงๆ
+    """
+    # ชื่อ SP ควรจะไม่มี EXEC นำหน้าเมื่อใช้กับ text() ของ SQLAlchemy
+    # SQLAlchemy จะจัดการให้เอง
+    query = text("""
+        EXEC UpdateScanBOM
+        @iUser=:iUser, 
+        @iTote=:iTote, 
+        @iBarcode=:iBarcode, 
+        @iDate=:iDate, 
+        @iZone=:iZone
+    """)
+    
+    params = {
+        "iUser": username,
+        "iTote": scan_data.itote,
+        "iBarcode": scan_data.ibarcode,
+        "iDate": scan_data.idate,
+        "iZone": scan_data.izone
+    }
+
+    result_proxy = db.execute(query, params)
+    
+    # ถ้า SP ของคุณมี SELECT statement คืนค่ากลับมา
+    if result_proxy.returns_rows:
+        results = result_proxy.fetchall()
+        # แปลงผลลัพธ์จาก list of RowProxy ให้อยู่ในรูปแบบ list of dictionaries
+        columns = result_proxy.keys()
+        data = [dict(zip(columns, row)) for row in results]
+        return data
+
+    # ถ้า SP ไม่คืนค่าอะไร (เช่น ทำแค่ INSERT/UPDATE) ให้คืนค่าเป็นข้อความยืนยัน
+    db.commit() # สำคัญ: ต้อง commit ถ้า SP ไม่ได้ commit ให้เอง
+    return {"status": "success", "message": "Scan data recorded successfully."}

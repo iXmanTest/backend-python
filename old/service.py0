@@ -1,0 +1,100 @@
+# File: service.py (ฉบับแก้ไข OSError)
+import win32serviceutil
+import win32service
+import win32event
+import servicemanager
+import socket
+import uvicorn
+import threading
+import os
+import sys
+from dotenv import load_dotenv
+
+# --- จุดที่ต้องแก้ไข ---
+# ใช้ __file__ เพื่อหา path ของสคริปต์ปัจจุบัน ซึ่งเชื่อถือได้มากกว่า sys.argv[0]
+# os.path.realpath(__file__) จะให้ full path ของไฟล์นี้
+# os.path.dirname(...) จะตัดเอาเฉพาะส่วนของไดเรกทอรี
+try:
+    service_file_path = os.path.realpath(__file__)
+    os.chdir(os.path.dirname(service_file_path))
+    print(f"Service working directory changed to: {os.getcwd()}") # เพิ่ม log เพื่อ debug
+except Exception as e:
+    # เพิ่มการ logging กรณีเกิดข้อผิดพลาดในการเปลี่ยน directory
+    servicemanager.LogErrorMsg(f"Failed to change working directory: {e}")
+    sys.exit(1) # ออกจากโปรแกรมถ้าเปลี่ยน directory ไม่ได้
+
+# --- โหลด Environment Variables จากไฟล์ .env ---
+# ตอนนี้โปรแกรมจะหาไฟล์ .env ในไดเรกทอรีที่ถูกต้องเจอแน่นอน
+load_dotenv()
+
+# Import app จาก main.py
+from main import app 
+
+# ... (ส่วนที่เหลือของไฟล์เหมือนเดิมทุกประการ) ...
+
+class FastAPIAppService(win32serviceutil.ServiceFramework):
+    _svc_name_ = "CHOCO_BB_Scan_API_Service"
+    _svc_display_name_ = "CHOCO BB Scan API Service"
+    _svc_description_ = "Runs the FastAPI server for the CHOCO BB Scanning application."
+
+    def __init__(self, args):
+        win32serviceutil.ServiceFramework.__init__(self, args)
+        self.hWaitStop = win32event.CreateEvent(None, 0, 0, None)
+        socket.setdefaulttimeout(60)
+        self.is_running = False
+        self.server_thread = None
+
+    def SvcStop(self):
+        self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
+        self.is_running = False
+        win32event.SetEvent(self.hWaitStop)
+        if self.server_thread:
+            self.server_thread.join()
+        self.ReportServiceStatus(win32service.SERVICE_STOPPED)
+
+    def SvcDoRun(self):
+        servicemanager.LogMsg(
+            servicemanager.EVENTLOG_INFORMATION_TYPE,
+            servicemanager.PYS_SERVICE_STARTED,
+            (self._svc_name_, '')
+        )
+        self.main()
+
+    def main(self):
+        self.is_running = True
+        
+        try:
+            server_port = int(os.getenv("APP_PORT", 8000))
+        except (ValueError, TypeError):
+            servicemanager.LogErrorMsg("Invalid APP_PORT value. Defaulting to 8000.")
+            server_port = 8000
+        
+        def run_server():
+            config = uvicorn.Config(
+                app, 
+                host="0.0.0.0", 
+                port=server_port,
+                log_level="info"
+            )
+            server = uvicorn.Server(config)
+            
+            server_run_thread = threading.Thread(target=server.run)
+            server_run_thread.start()
+
+            while self.is_running:
+                win32event.WaitForSingleObject(self.hWaitStop, win32event.INFINITE)
+
+            server.should_exit = True
+            server_run_thread.join()
+
+        self.server_thread = threading.Thread(target=run_server)
+        self.server_thread.start()
+
+        servicemanager.LogInfoMsg(f"Service {self._svc_name_} is running on port {server_port}.")
+        
+        self.server_thread.join()
+        servicemanager.LogInfoMsg(f"Service {self._svc_name_} has stopped.")
+
+
+if __name__ == '__main__':
+    win32serviceutil.HandleCommandLine(FastAPIAppService)

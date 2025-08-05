@@ -1,0 +1,91 @@
+# File: main.py (ฉบับปรับปรุง)
+from fastapi import FastAPI, Depends, HTTPException, status
+from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.orm import Session
+from jose import JWTError, jwt
+
+import crud
+import schemas
+import security
+from database import get_db
+
+app = FastAPI(title="CHOCO BB Scan API")
+
+# --- CORS Middleware ---
+origins = [
+    "http://localhost",
+    "http://localhost:3000", # สำหรับ React/Vue/Next.js dev server
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# --- Security & Dependencies ---
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")
+
+async def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):
+    credentials_exception = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Could not validate credentials",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    try:
+        payload = jwt.decode(token, security.SECRET_KEY, algorithms=[security.ALGORITHM])
+        username: str = payload.get("sub")
+        if username is None:
+            raise credentials_exception
+    except JWTError:
+        raise credentials_exception
+    
+    # แม้ token จะถูกต้อง แต่เราควรเช็คว่า user ยังมีตัวตนใน DB หรือไม่
+    user = crud.get_user(db, username=username)
+    if user is None:
+        raise credentials_exception
+    return schemas.User(username=user["username"])
+
+# --- API Routes ---
+@app.post("/token", response_model=schemas.Token, tags=["Authentication"])
+async def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
+    """
+    Login to get JWT access token.
+    """
+    user_in_db = crud.get_user(db, form_data.username)
+    if not user_in_db or not security.verify_password(form_data.password, user_in_db["password"]):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect username or password",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    access_token = security.create_access_token(data={"sub": user_in_db["username"]})
+    return {"access_token": access_token, "token_type": "bearer"}
+
+@app.post("/api/iscan", tags=["Scanning"])
+async def perform_scan(
+    scan_data: schemas.ScanData, 
+    db: Session = Depends(get_db), 
+    current_user: schemas.User = Depends(get_current_user)
+):
+    """
+    Perform a scan. Requires authentication.
+    """
+    try:
+        # ส่ง username ที่ได้จาก token ไปยัง CRUD function
+        results = crud.execute_iscan_procedure(db, scan_data, current_user.username)
+        # **ปรับปรุง**: คืนค่า results โดยตรง ไม่ต้องหุ้มด้วย list อีกชั้น
+        return {"idata": results}
+    except Exception as e:
+        # Log a more detailed error on the server side
+        print(f"Error in /api/iscan route: {e}")
+        raise HTTPException(status_code=500, detail=f"An error occurred on the server: {str(e)}")
+
+@app.get("/", tags=["Root"])
+def read_root():
+    """
+    Root endpoint to check if the API is running.
+    """
+    return {"message": "CHOCO BB Scan API is running."}

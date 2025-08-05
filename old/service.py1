@@ -1,0 +1,91 @@
+# File: service.py
+import win32serviceutil
+import win32service
+import win32event
+import servicemanager
+import socket
+import uvicorn
+import threading
+import os
+import sys
+
+# --- เปลี่ยนการทำงานปัจจุบันไปที่ไดเรกทอรีของสคริปต์ ---
+# สำคัญมากเพื่อให้แอปพลิเคชันหาไฟล์อื่นๆ เช่น .env หรือ main.py เจอ
+os.chdir(os.path.dirname(sys.argv[0]))
+
+# Import app จาก main.py
+# เราต้องแน่ใจว่า path ถูกต้อง
+from main import app 
+
+class FastAPIAppService(win32serviceutil.ServiceFramework):
+    # --- ตั้งค่า Service ---
+    _svc_name_ = "CHOCO_BB_Scan_API_Service"
+    _svc_display_name_ = "CHOCO BB Scan API Service"
+    _svc_description_ = "Runs the FastAPI server for the CHOCO BB Scanning application."
+
+    def __init__(self, args):
+        win32serviceutil.ServiceFramework.__init__(self, args)
+        self.hWaitStop = win32event.CreateEvent(None, 0, 0, None)
+        socket.setdefaulttimeout(60)
+        self.is_running = False
+        self.server_thread = None
+
+    def SvcStop(self):
+        self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
+        self.is_running = False
+        # ส่งสัญญาณให้ Event เพื่อปลุก Thread ที่กำลังรออยู่
+        win32event.SetEvent(self.hWaitStop)
+        # รอให้ Thread ของ Uvicorn หยุดทำงานอย่างสมบูรณ์
+        if self.server_thread:
+            self.server_thread.join()
+        self.ReportServiceStatus(win32service.SERVICE_STOPPED)
+
+    def SvcDoRun(self):
+        servicemanager.LogMsg(
+            servicemanager.EVENTLOG_INFORMATION_TYPE,
+            servicemanager.PYS_SERVICE_STARTED,
+            (self._svc_name_, '')
+        )
+        self.main()
+
+    def main(self):
+        self.is_running = True
+        
+        def run_server():
+            """
+            ฟังก์ชันนี้จะรัน Uvicorn server ใน Thread แยก
+            """
+            # เราไม่สามารถใช้ --reload ในโหมด service ได้
+            # host='0.0.0.0' เพื่อให้เข้าถึงได้จากเครื่องอื่น
+            # port=8000 คือ port ที่เราต้องการ
+            config = uvicorn.Config(app, host="0.0.0.0", port=8000, log_level="info")
+            server = uvicorn.Server(config)
+            
+            # เราต้องจัดการ loop การทำงานของ server เองเพื่อให้สามารถหยุดได้
+            # สร้าง Thread สำหรับรัน server.run()
+            server_run_thread = threading.Thread(target=server.run)
+            server_run_thread.start()
+
+            # รอจนกว่า is_running จะเป็น False (เมื่อ SvcStop ถูกเรียก)
+            while self.is_running:
+                # ให้ Thread หลักรอสัญญาณจาก SvcStop
+                win32event.WaitForSingleObject(self.hWaitStop, win32event.INFINITE)
+
+            # เมื่อได้รับสัญญาณหยุด ให้สั่งให้ server หยุดทำงาน
+            server.should_exit = True
+            server_run_thread.join() # รอให้ Thread ของ server หยุดสนิท
+
+        # สร้างและเริ่ม Thread สำหรับรัน Uvicorn
+        self.server_thread = threading.Thread(target=run_server)
+        self.server_thread.start()
+
+        servicemanager.LogInfoMsg(f"Service {self._svc_name_} is running.")
+        
+        # รอให้ Thread ของ server จบการทำงาน (ซึ่งจะไม่จบจนกว่า SvcStop จะถูกเรียก)
+        self.server_thread.join()
+        servicemanager.LogInfoMsg(f"Service {self._svc_name_} has stopped.")
+
+
+if __name__ == '__main__':
+    # ทำให้สามารถจัดการ service จาก command line ได้
+    win32serviceutil.HandleCommandLine(FastAPIAppService)

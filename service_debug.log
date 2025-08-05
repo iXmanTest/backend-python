@@ -1,0 +1,14 @@
+INFO:     192.168.147.47:50153 - "GET /docs HTTP/1.1" 200 OK
+INFO:     192.168.147.47:50153 - "GET /openapi.json HTTP/1.1" 200 OK
+INFO:     192.168.147.47:50154 - "GET / HTTP/1.1" 200 OK
+INFO:     192.168.147.47:50154 - "GET /favicon.ico HTTP/1.1" 404 Not Found
+g directory changed to: D:\AI\fullstack-scan-app\backend-python
+[2025-08-05 13:33:52.330360] Attempting to load .env from: D:\AI\fullstack-scan-app\backend-python\.env
+[2025-08-05 13:33:52.339315] .env file loaded successfully.
+[2025-08-05 13:33:52.346589] Attempting to import 'app' from 'main'
+[2025-08-05 13:33:54.175624] 'app' imported successfully.
+[2025-08-05 13:33:54.184083] Service __init__ called.
+[2025-08-05 13:33:54.190867] SvcDoRun called. Starting main logic.
+[2025-08-05 13:33:54.198665] Server port configured to: 8000
+[2025-08-05 13:33:54.206790] Service 'CHOCO_BB_Scan_API_Service' main logic is running, waiting for stop signal...
+[2025-08-05 13:33:54.206955] Uvicorn thread starting...
